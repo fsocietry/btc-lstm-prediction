@@ -1,0 +1,54 @@
+# ===== PYTHON =====
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual Environment
+venv/
+env/
+.venv/
+.env/
+
+# ===== ML MODEL & DATA =====
+*.keras
+*.pkl
+*.h5
+*.pt
+*.pth
+
+# ===== LAPORAN & OUTPUT =====
+*.pdf
+*.txt
+*.png
+
+# ===== NODE / FRONTEND =====
+node_modules/
+dist/
+.vite/
+
+# ===== ENVIRONMENT =====
+.env
+.env.local
+.env.*.local
+
+# ===== MACOS =====
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+
+# ===== EDITOR =====
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ===== CLAUDE CODE =====
+.claude/
