@@ -1,16 +1,6 @@
 import React, { useState, useEffect } from "react";
 import axios from "axios";
 import { TradingChart } from "./components/TradingChart";
-import {
-  Activity,
-  TrendingUp,
-  AlertTriangle,
-  Cpu,
-  Calculator,
-  BarChart2,
-  CheckCircle,
-  RefreshCw,
-} from "lucide-react";
 
 function App() {
   const [timeframe, setTimeframe] = useState("1h");
@@ -18,15 +8,18 @@ function App() {
   const [forecastData, setForecastData] = useState([]);
   const [metrics, setMetrics] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [status, setStatus] = useState("idle"); // idle, fetching, error
+  const [status, setStatus] = useState("idle");
+  // Jejak prediksi t+1 yang terakumulasi sepanjang sesi
+  const [predictionTrail, setPredictionTrail] = useState([]);
 
   const timeframes = ["1m", "5m", "15m", "1h", "4h", "1d"];
 
   const fetchData = async () => {
     try {
       setStatus("fetching");
+      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
       const response = await axios.get(
-        `http://localhost:8000/api/market-data?timeframe=${timeframe}`
+        `${apiUrl}/api/market-data?timeframe=${timeframe}`
       );
 
       if (response.data) {
@@ -48,6 +41,11 @@ function App() {
     return () => clearInterval(interval);
   }, [timeframe]);
 
+  // Reset jejak saat timeframe berganti
+  useEffect(() => {
+    setPredictionTrail([]);
+  }, [timeframe]);
+
   // Format Currency
   const fmtPrice = (val) =>
     val
@@ -56,6 +54,39 @@ function App() {
           maximumFractionDigits: 2,
         })}`
       : "-";
+
+  // Hitung t+1: titik forecast pertama yang waktunya setelah candle terakhir
+  const lastCandle = historyData[historyData.length - 1];
+  const nextForecast = lastCandle
+    ? forecastData.find((f) => f.time > lastCandle.time)
+    : null;
+
+  // Simpan nextForecast ke trail setiap kali ada nilai baru (waktu berbeda)
+  useEffect(() => {
+    if (!nextForecast) return;
+    setPredictionTrail((prev) => {
+      if (prev.some((p) => p.time === nextForecast.time)) return prev;
+      return [...prev, { time: nextForecast.time, value: nextForecast.value }]
+        .sort((a, b) => a.time - b.time);
+    });
+  }, [nextForecast?.time]);
+
+  // Garis biru: anchor dari candle terakhir + semua jejak prediksi t+1
+  const forecastLine = (() => {
+    if (!lastCandle || !nextForecast) return [];
+    const anchor = { time: lastCandle.time, value: lastCandle.close };
+    // Hanya ambil titik SETELAH lastCandle agar tidak ada duplikat timestamp
+    const trailPoints = predictionTrail.filter((p) => p.time > lastCandle.time);
+    const points = trailPoints.length > 0 ? trailPoints : [nextForecast];
+    // Gabung dan deduplikasi berdasarkan time, pastikan ascending
+    const merged = [anchor, ...points];
+    const seen = new Set();
+    return merged.filter((p) => {
+      if (seen.has(p.time)) return false;
+      seen.add(p.time);
+      return true;
+    });
+  })();
 
   return (
     <div
@@ -80,54 +111,29 @@ function App() {
           background: "#151924",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <TrendingUp size={28} color="#f7931a" />
-          <div>
-            <h1
-              style={{
-                margin: 0,
-                fontSize: "20px",
-                fontWeight: "600",
-                color: "#fff",
-              }}
-            >
-              Prediksi Bitcoin
-            </h1>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "6px",
-                fontSize: "12px",
-                color: "#787b86",
-                marginTop: "4px",
-              }}
-            >
-              <Activity size={12} />
-              <span>LSTM-Powered Prediction Dashboard</span>
-            </div>
+        <div>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: "20px",
+              fontWeight: "600",
+              color: "#fff",
+            }}
+          >
+            Prediksi Bitcoin
+          </h1>
+          <div style={{ fontSize: "12px", color: "#787b86", marginTop: "4px" }}>
+            LSTM-Powered Prediction Dashboard
           </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "15px" }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "6px",
-              fontSize: "13px",
-              color: status === "error" ? "#f23645" : "#089981",
-            }}
-          >
-            {status === "fetching" ? (
-              <RefreshCw size={14} className="spin" />
-            ) : (
-              <CheckCircle size={14} />
-            )}
-            <span>
-              {status === "fetching" ? "Updating..." : "System Operational"}
-            </span>
-          </div>
+        <div
+          style={{
+            fontSize: "13px",
+            color: status === "error" ? "#f23645" : "#089981",
+          }}
+        >
+          {status === "fetching" ? "Updating..." : "System Operational"}
         </div>
       </div>
 
@@ -153,15 +159,13 @@ function App() {
           <MetricCard
             label="Current Price (USD)"
             value={fmtPrice(metrics?.price)}
-            icon={<BarChart2 size={16} color="#2962ff" />}
           />
 
-          {/* Algorithm Card */}
+          {/* Prediksi t+1 */}
           <MetricCard
-            label="Model Algorithm"
-            value={metrics?.algorithm}
-            icon={<Cpu size={16} color="#b22833" />}
-            subValue="Keras Backend"
+            label="Prediksi Harga t+1"
+            value={fmtPrice(nextForecast?.value)}
+            subValue="Next candle LSTM prediction"
           />
 
           {/* RMSE Card */}
@@ -170,18 +174,15 @@ function App() {
             value={
               metrics?.rmse ? metrics.rmse.toLocaleString() : "Analyzing..."
             }
-            icon={<Calculator size={16} color="#f7931a" />}
             subValue="Validation on last 100 candles"
           />
 
-          {/* --- TAMBAHKAN KARTU INI UNTUK MAE --- */}
+          {/* MAE Card */}
           <MetricCard
             label="MAE (Mean Absolute Error)"
             value={metrics?.mae ? metrics.mae.toLocaleString() : "Analyzing..."}
-            icon={<Activity size={16} color="#ff9800" />} // Icon Orange
-            subValue="Avg deviation per trade"
+            subValue="Avg deviation per candle"
           />
-          {/* -------------------------------------- */}
 
         </div>
         {/* TIMEFRAME SELECTOR */}
@@ -224,7 +225,7 @@ function App() {
           }}
         >
           {historyData.length > 0 ? (
-            <TradingChart data={historyData} forecast={forecastData} />
+            <TradingChart data={historyData} forecast={forecastLine} />
           ) : (
             <div
               style={{
@@ -240,61 +241,12 @@ function App() {
           )}
         </div>
 
-        {/* DISCLAIMER BANNER */}
-        <div
-          style={{
-            backgroundColor: "rgba(242, 54, 69, 0.1)",
-            border: "1px solid rgba(242, 54, 69, 0.3)",
-            padding: "16px",
-            borderRadius: "6px",
-            display: "flex",
-            gap: "12px",
-            alignItems: "start",
-          }}
-        >
-          <AlertTriangle
-            size={20}
-            color="#f23645"
-            style={{ marginTop: "2px" }}
-          />
-          <div>
-            <h4
-              style={{
-                margin: "0 0 4px 0",
-                fontSize: "14px",
-                color: "#f23645",
-              }}
-            >
-              Risk Disclaimer
-            </h4>
-            <p
-              style={{
-                margin: 0,
-                fontSize: "12px",
-                color: "#b2b5be",
-                lineHeight: "1.5",
-              }}
-            >
-              Perdagangan aset kripto memiliki tingkat risiko yang tinggi dan
-              tidak sesuai untuk semua investor. Prediksi yang dihasilkan oleh
-              model kecerdasan buatan (LSTM) ini disediakan semata-mata untuk
-              tujuan informasi dan edukasi, serta bukan merupakan saran atau
-              rekomendasi keuangan. Kinerja masa lalu, termasuk metrik evaluasi
-              seperti RMSE dan MAE yang ditampilkan, tidak menjamin hasil
-              di masa mendatang. Seluruh keputusan investasi sepenuhnya menjadi
-              tanggung jawab pengguna. Lakukan analisis dan pertimbangan secara
-              bijak sebelum berinvestasi.
-            </p>
-          </div>
-        </div>
       </div>
     </div>
   );
 }
 
-// Reusable Component untuk Kartu Metrik
-// Ganti komponen MetricCard yang ada di paling bawah file dengan ini:
-const MetricCard = ({ label, value, icon, subValue, isError }) => (
+const MetricCard = ({ label, value, subValue }) => (
   <div
     style={{
       background: "#151924",
@@ -306,15 +258,7 @@ const MetricCard = ({ label, value, icon, subValue, isError }) => (
       justifyContent: "space-between",
     }}
   >
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: "8px",
-        marginBottom: "12px",
-      }}
-    >
-      {icon}
+    <div style={{ marginBottom: "12px" }}>
       <span
         style={{
           fontSize: "12px",
@@ -327,13 +271,7 @@ const MetricCard = ({ label, value, icon, subValue, isError }) => (
       </span>
     </div>
     <div>
-      <div
-        style={{
-          fontSize: "22px",
-          fontWeight: "600",
-          color: isError ? "#f23645" : "#e0e3eb", // Merah jika data error/kosong
-        }}
-      >
+      <div style={{ fontSize: "22px", fontWeight: "600", color: "#e0e3eb" }}>
         {value}
       </div>
       {subValue && (

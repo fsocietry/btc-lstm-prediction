@@ -17,16 +17,16 @@ env/
 .env/
 
 # ===== ML MODEL & DATA =====
-*.keras
-*.pkl
 *.h5
 *.pt
 *.pth
 
 # ===== LAPORAN & OUTPUT =====
 *.pdf
-*.txt
 *.png
+Laporan_*.txt
+Perhitungan_*.txt
+sequence_diagram_*.png
 
 # ===== NODE / FRONTEND =====
 node_modules/
