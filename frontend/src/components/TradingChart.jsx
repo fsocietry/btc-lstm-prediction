@@ -95,12 +95,18 @@ export const TradingChart = ({ data, forecast }) => {
   useEffect(() => {
     if (!chartRef.current) return;
 
+    // lightweight-charts selalu render waktu sebagai UTC.
+    // Geser timestamp sesuai timezone lokal agar jam yang tampil = waktu setempat.
+    const tzOffsetSeconds = -(new Date().getTimezoneOffset()) * 60;
+
     if (candleSeriesRef.current && data && data.length > 0) {
-      candleSeriesRef.current.setData(data);
+      const localData = data.map((d) => ({ ...d, time: d.time + tzOffsetSeconds }));
+      candleSeriesRef.current.setData(localData);
     }
 
     if (lineSeriesRef.current && forecast && forecast.length > 0) {
-      lineSeriesRef.current.setData(forecast);
+      const localForecast = forecast.map((d) => ({ ...d, time: d.time + tzOffsetSeconds }));
+      lineSeriesRef.current.setData(localForecast);
     }
 
     // Fit content sekali saja saat data pertama kali masuk
