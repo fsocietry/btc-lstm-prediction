@@ -1,5 +1,4 @@
 import React, { useEffect, useRef } from "react";
-// PERUBAHAN PENTING: Import class series spesifik untuk Versi 5.0
 import {
   createChart,
   ColorType,
@@ -16,63 +15,70 @@ export const TradingChart = ({ data, forecast }) => {
   useEffect(() => {
     if (!chartContainerRef.current) return;
 
-    // Bersihkan chart lama agar tidak duplikat
     chartContainerRef.current.innerHTML = "";
 
-    // 1. Buat Chart Instance dengan Tema Gelap Profesional
     const chart = createChart(chartContainerRef.current, {
       layout: {
-        background: { type: ColorType.Solid, color: "#151924" },
-        textColor: "#d1d4dc",
+        background: { type: ColorType.Solid, color: "rgba(0, 0, 0, 0)" },
+        textColor: "rgba(40, 44, 56, 0.65)",
         fontFamily:
-          "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+          "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
       },
       grid: {
-        vertLines: { color: "rgba(42, 46, 57, 0.5)" }, // Grid lebih halus
-        horzLines: { color: "rgba(42, 46, 57, 0.5)" },
+        vertLines: { color: "rgba(20, 24, 40, 0.06)" },
+        horzLines: { color: "rgba(20, 24, 40, 0.06)" },
       },
       width: chartContainerRef.current.clientWidth,
-      height: 500, // Default height
+      height: 500,
       timeScale: {
         timeVisible: true,
         secondsVisible: false,
-        rightOffset: 20, // Memberi ruang di kanan untuk prediksi masa depan
-        barSpacing: 6, // Jarak antar candle, semakin besar semakin "kaku" terlihatnya
+        rightOffset: 20,
+        barSpacing: 6,
+        borderColor: "rgba(20, 24, 40, 0.1)",
       },
       rightPriceScale: {
-        borderColor: "rgba(42, 46, 57, 0.6)",
+        borderColor: "rgba(20, 24, 40, 0.1)",
+      },
+      crosshair: {
+        vertLine: { color: "rgba(40, 44, 56, 0.35)", labelBackgroundColor: "#3a3f4b" },
+        horzLine: { color: "rgba(40, 44, 56, 0.35)", labelBackgroundColor: "#3a3f4b" },
       },
     });
 
-    // 2. Tambah Candlestick Series (Data Asli)
     const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: "#089981",
-      downColor: "#f23645",
+      upColor: "#1fab7a",
+      downColor: "#e0506a",
       borderVisible: false,
-      wickUpColor: "#089981",
-      wickDownColor: "#f23645",
+      wickUpColor: "#1fab7a",
+      wickDownColor: "#e0506a",
     });
 
-    // 3. Tambah Line Series untuk Prediksi (GARIS KAKU/TEGAS)
     const lineSeries = chart.addSeries(LineSeries, {
-      color: "#2962ff", // Warna Biru Neon Profesional
-      lineWidth: 2, // Ketebalan garis yang pas (tidak terlalu tipis)
+      color: "#f5a300",
+      lineWidth: 3,
 
-      // KONFIGURASI AGAR KAKU:
-      lineStyle: 0, // 0 = Solid (Garis utuh tegas, bukan putus-putus)
-      crosshairMarkerVisible: false, // Hilangkan titik marker saat di-hover agar lebih bersih
-      lineType: 0, // 0 = Simple (Garis lurus kaku antar titik, INI KUNCINYA)
+      lineStyle: 1,
+      lineType: 0,
+
+      pointMarkersVisible: true,
+      pointMarkersRadius: 4,
+      crosshairMarkerVisible: true,
+      crosshairMarkerRadius: 6,
+      crosshairMarkerBorderColor: "#ffffff",
+      crosshairMarkerBackgroundColor: "#f5a300",
 
       title: "LSTM Prediction",
       lastValueVisible: true,
-      priceLineVisible: false,
+      priceLineVisible: true,
+      priceLineColor: "#f5a300",
+      priceLineStyle: 1,
     });
 
     chartRef.current = chart;
     candleSeriesRef.current = candleSeries;
     lineSeriesRef.current = lineSeries;
 
-    // 4. Resize Observer agar responsif
     const resizeObserver = new ResizeObserver((entries) => {
       if (
         entries.length === 0 ||
@@ -91,12 +97,9 @@ export const TradingChart = ({ data, forecast }) => {
     };
   }, []);
 
-  // Update Data saat props berubah
   useEffect(() => {
     if (!chartRef.current) return;
 
-    // lightweight-charts selalu render waktu sebagai UTC.
-    // Geser timestamp sesuai timezone lokal agar jam yang tampil = waktu setempat.
     const tzOffsetSeconds = -(new Date().getTimezoneOffset()) * 60;
 
     if (candleSeriesRef.current && data && data.length > 0) {
@@ -109,10 +112,9 @@ export const TradingChart = ({ data, forecast }) => {
       lineSeriesRef.current.setData(localForecast);
     }
 
-    // Fit content sekali saja saat data pertama kali masuk
     if (data && data.length > 0 && !chartRef.current.fitted) {
       chartRef.current.timeScale().fitContent();
-      chartRef.current.fitted = true; // Flag agar tidak auto-fit terus menerus saat real-time update
+      chartRef.current.fitted = true;
     }
   }, [data, forecast]);
 

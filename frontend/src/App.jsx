@@ -9,7 +9,6 @@ function App() {
   const [metrics, setMetrics] = useState(null);
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState("idle");
-  // Jejak prediksi t+1 yang terakumulasi sepanjang sesi
   const [predictionTrail, setPredictionTrail] = useState([]);
 
   const timeframes = ["1m", "5m", "15m", "1h", "4h", "1d"];
@@ -41,12 +40,10 @@ function App() {
     return () => clearInterval(interval);
   }, [timeframe]);
 
-  // Reset jejak saat timeframe berganti
   useEffect(() => {
     setPredictionTrail([]);
   }, [timeframe]);
 
-  // Format Currency
   const fmtPrice = (val) =>
     val
       ? `$${val.toLocaleString(undefined, {
@@ -55,13 +52,11 @@ function App() {
         })}`
       : "-";
 
-  // Hitung t+1: titik forecast pertama yang waktunya setelah candle terakhir
   const lastCandle = historyData[historyData.length - 1];
   const nextForecast = lastCandle
     ? forecastData.find((f) => f.time > lastCandle.time)
     : null;
 
-  // Simpan nextForecast ke trail setiap kali ada nilai baru (waktu berbeda)
   useEffect(() => {
     if (!nextForecast) return;
     setPredictionTrail((prev) => {
@@ -71,14 +66,11 @@ function App() {
     });
   }, [nextForecast?.time]);
 
-  // Garis biru: anchor dari candle terakhir + semua jejak prediksi t+1
   const forecastLine = (() => {
     if (!lastCandle || !nextForecast) return [];
     const anchor = { time: lastCandle.time, value: lastCandle.close };
-    // Hanya ambil titik SETELAH lastCandle agar tidak ada duplikat timestamp
     const trailPoints = predictionTrail.filter((p) => p.time > lastCandle.time);
     const points = trailPoints.length > 0 ? trailPoints : [nextForecast];
-    // Gabung dan deduplikasi berdasarkan time, pastikan ascending
     const merged = [anchor, ...points];
     const seen = new Set();
     return merged.filter((p) => {
@@ -88,106 +80,122 @@ function App() {
     });
   })();
 
+  const isError = status === "error";
+
   return (
     <div
       style={{
-        backgroundColor: "#0b0e11",
         minHeight: "100vh",
-        color: "#d1d4dc",
-        fontFamily:
-          '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
         display: "flex",
         flexDirection: "column",
+        gap: "22px",
+        padding: "28px clamp(16px, 4vw, 44px) 36px",
       }}
     >
-      {/* --- HEADER --- */}
-      <div
+      <header
+        className="glass"
         style={{
-          padding: "20px 24px",
-          borderBottom: "1px solid #2a2e39",
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
-          background: "#151924",
+          flexWrap: "wrap",
+          gap: "16px",
+          padding: "20px 26px",
+          borderRadius: "var(--radius-lg)",
         }}
       >
         <div>
           <h1
             style={{
               margin: 0,
-              fontSize: "20px",
-              fontWeight: "600",
-              color: "#fff",
+              fontSize: "21px",
+              fontWeight: 600,
+              letterSpacing: "0.2px",
+              color: "var(--text-primary)",
             }}
           >
             Prediksi Bitcoin
           </h1>
-          <div style={{ fontSize: "12px", color: "#787b86", marginTop: "4px" }}>
-            LSTM-Powered Prediction Dashboard
-          </div>
         </div>
 
         <div
           style={{
-            fontSize: "13px",
-            color: status === "error" ? "#f23645" : "#089981",
+            display: "flex",
+            alignItems: "center",
+            gap: "9px",
+            padding: "8px 15px",
+            borderRadius: "999px",
+            background: "rgba(255,255,255,0.55)",
+            border: "1px solid var(--glass-border)",
+            fontSize: "12.5px",
+            color: isError ? "var(--down-color)" : "var(--up-color)",
+            backdropFilter: "blur(20px)",
           }}
         >
-          {status === "fetching" ? "Updating..." : "System Operational"}
+          <span
+            style={{
+              width: "8px",
+              height: "8px",
+              borderRadius: "50%",
+              background: isError ? "var(--down-color)" : "var(--up-color)",
+              boxShadow: `0 0 8px ${isError ? "rgba(224,80,106,0.6)" : "rgba(31,171,122,0.6)"}`,
+              animation:
+                status === "fetching" ? "drift 1.2s ease-in-out infinite alternate" : "none",
+            }}
+          />
+          {status === "fetching"
+            ? "Updating…"
+            : isError
+            ? "Connection Error"
+            : "System Operational"}
         </div>
-      </div>
+      </header>
 
-      {/* --- MAIN CONTENT --- */}
       <div
         style={{
-          padding: "24px",
-          flex: 1,
-          display: "flex",
-          flexDirection: "column",
-          gap: "20px",
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+          gap: "18px",
         }}
       >
-        {/* METRICS GRID */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-            gap: "15px",
-          }}
-        >
-          {/* Price Card */}
-          <MetricCard
-            label="Current Price (USD)"
-            value={fmtPrice(metrics?.price)}
-          />
+        <MetricCard
+          label="Current Price (USD)"
+          value={fmtPrice(metrics?.price)}
+        />
+        <MetricCard
+          label="Prediksi Harga t+1"
+          value={fmtPrice(nextForecast?.value)}
+          subValue="Next candle LSTM prediction"
+        />
+        <MetricCard
+          label="RMSE (Root Mean Sq Error)"
+          value={metrics?.rmse ? metrics.rmse.toLocaleString() : "Analyzing…"}
+          subValue="Validation on last 100 candles"
+        />
+        <MetricCard
+          label="MAE (Mean Absolute Error)"
+          value={metrics?.mae ? metrics.mae.toLocaleString() : "Analyzing…"}
+          subValue="Avg deviation per candle"
+        />
+      </div>
 
-          {/* Prediksi t+1 */}
-          <MetricCard
-            label="Prediksi Harga t+1"
-            value={fmtPrice(nextForecast?.value)}
-            subValue="Next candle LSTM prediction"
-          />
-
-          {/* RMSE Card */}
-          <MetricCard
-            label="RMSE (Root Mean Sq Error)"
-            value={
-              metrics?.rmse ? metrics.rmse.toLocaleString() : "Analyzing..."
-            }
-            subValue="Validation on last 100 candles"
-          />
-
-          {/* MAE Card */}
-          <MetricCard
-            label="MAE (Mean Absolute Error)"
-            value={metrics?.mae ? metrics.mae.toLocaleString() : "Analyzing..."}
-            subValue="Avg deviation per candle"
-          />
-
-        </div>
-        {/* TIMEFRAME SELECTOR */}
-        <div style={{ display: "flex", gap: "8px" }}>
-          {timeframes.map((tf) => (
+      <div
+        style={{
+          display: "inline-flex",
+          alignSelf: "flex-start",
+          gap: "4px",
+          padding: "5px",
+          borderRadius: "999px",
+          background: "rgba(255,255,255,0.55)",
+          border: "1px solid var(--glass-border)",
+          backdropFilter: "blur(24px)",
+          WebkitBackdropFilter: "blur(24px)",
+          boxShadow: "var(--shadow-soft)",
+        }}
+      >
+        {timeframes.map((tf) => {
+          const active = timeframe === tf;
+          return (
             <button
               key={tf}
               onClick={() => {
@@ -195,31 +203,48 @@ function App() {
                 setTimeframe(tf);
               }}
               style={{
-                padding: "8px 16px",
-                backgroundColor: timeframe === tf ? "#2962ff" : "transparent",
-                color: timeframe === tf ? "#fff" : "#787b86",
-                border:
-                  timeframe === tf ? "1px solid #2962ff" : "1px solid #2a2e39",
+                padding: "8px 18px",
+                borderRadius: "999px",
                 cursor: "pointer",
-                borderRadius: "4px",
                 fontSize: "13px",
-                fontWeight: "500",
-                transition: "all 0.2s",
+                fontWeight: 600,
+                letterSpacing: "0.3px",
+                color: active ? "var(--text-primary)" : "var(--text-secondary)",
+                background: active
+                  ? "rgba(255,255,255,0.78)"
+                  : "transparent",
+                border: active
+                  ? "1px solid rgba(255,255,255,0.9)"
+                  : "1px solid transparent",
+                backdropFilter: active ? "blur(14px) saturate(180%)" : "none",
+                WebkitBackdropFilter: active ? "blur(14px) saturate(180%)" : "none",
+                boxShadow: active
+                  ? "0 4px 14px rgba(20,24,40,0.12), inset 0 1px 0 rgba(255,255,255,0.95)"
+                  : "none",
+                transition: "all 0.2s ease",
               }}
             >
               {tf}
             </button>
-          ))}
-        </div>
+          );
+        })}
+      </div>
 
-        {/* CHART AREA */}
+      <div
+        className="glass"
+        style={{
+          flex: 1,
+          minHeight: "520px",
+          overflow: "hidden",
+          padding: "8px",
+        }}
+      >
         <div
           style={{
-            flex: 1,
+            width: "100%",
+            height: "100%",
             minHeight: "500px",
-            backgroundColor: "#151924",
-            borderRadius: "6px",
-            border: "1px solid #2a2e39",
+            borderRadius: "calc(var(--radius-lg) - 8px)",
             overflow: "hidden",
             position: "relative",
           }}
@@ -233,14 +258,14 @@ function App() {
                 top: "50%",
                 left: "50%",
                 transform: "translate(-50%, -50%)",
-                color: "#787b86",
+                color: "var(--text-secondary)",
+                fontSize: "14px",
               }}
             >
-              Initializing Data Feed...
+              Initializing Data Feed…
             </div>
           )}
         </div>
-
       </div>
     </div>
   );
@@ -248,34 +273,62 @@ function App() {
 
 const MetricCard = ({ label, value, subValue }) => (
   <div
+    className="glass"
     style={{
-      background: "#151924",
-      padding: "20px",
-      borderRadius: "6px",
-      border: "1px solid #2a2e39",
+      padding: "22px 22px 20px",
+      borderRadius: "var(--radius-md)",
       display: "flex",
       flexDirection: "column",
-      justifyContent: "space-between",
+      gap: "14px",
+      minHeight: "118px",
+      overflow: "hidden",
     }}
   >
-    <div style={{ marginBottom: "12px" }}>
-      <span
+    <div
+      style={{
+        position: "absolute",
+        top: "-40px",
+        right: "-40px",
+        width: "120px",
+        height: "120px",
+        borderRadius: "50%",
+        background: "#ffffff",
+        opacity: 0.5,
+        filter: "blur(38px)",
+        pointerEvents: "none",
+      }}
+    />
+    <span
+      style={{
+        fontSize: "11px",
+        color: "var(--text-secondary)",
+        fontWeight: 600,
+        textTransform: "uppercase",
+        letterSpacing: "0.6px",
+        zIndex: 1,
+      }}
+    >
+      {label}
+    </span>
+    <div style={{ zIndex: 1 }}>
+      <div
         style={{
-          fontSize: "12px",
-          color: "#787b86",
-          fontWeight: "500",
-          textTransform: "uppercase",
+          fontSize: "25px",
+          fontWeight: 700,
+          color: "var(--text-primary)",
+          letterSpacing: "0.2px",
         }}
       >
-        {label}
-      </span>
-    </div>
-    <div>
-      <div style={{ fontSize: "22px", fontWeight: "600", color: "#e0e3eb" }}>
         {value}
       </div>
       {subValue && (
-        <div style={{ fontSize: "11px", color: "#50535e", marginTop: "4px" }}>
+        <div
+          style={{
+            fontSize: "11px",
+            color: "var(--text-tertiary)",
+            marginTop: "5px",
+          }}
+        >
           {subValue}
         </div>
       )}
