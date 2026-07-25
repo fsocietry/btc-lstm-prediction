@@ -1,6 +1,5 @@
 import numpy as np
-import pandas as pd
-import ccxt 
+import ccxt
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from tensorflow.keras.models import load_model
@@ -8,6 +7,12 @@ from sklearn.metrics import mean_squared_error, mean_absolute_error
 import joblib
 import warnings
 import logging
+import traceback
+import json
+import zipfile
+import tempfile
+import shutil
+import os
 
 warnings.filterwarnings("ignore")
 
@@ -27,134 +32,161 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-LOOKBACK_WINDOW = 60
+LOOKBACK_WINDOW = 30
+DATA_LIMIT = 720
+
+TIMEFRAME_DELTA = {
+    "1m": 60,
+    "5m": 300,
+    "15m": 900,
+    "1h": 3600,
+    "4h": 14400,
+    "1d": 86400,
+}
+
+def _load_model_compat(path):
+    """Load a .keras model saved by a newer Keras than the one installed here.
+
+    Colab currently ships Keras 3.13.x, which writes a `quantization_config`
+    key into every layer config. Keras 3.10 (the latest version on PyPI as of
+    this deploy) doesn't recognize that key and refuses to deserialize. The
+    key isn't needed to reconstruct the architecture/weights, so strip it and
+    repack before loading.
+    """
+    try:
+        return load_model(path)
+    except Exception:
+        tmpdir = tempfile.mkdtemp()
+        try:
+            with zipfile.ZipFile(path) as z:
+                z.extractall(tmpdir)
+
+            config_path = os.path.join(tmpdir, "config.json")
+            with open(config_path) as f:
+                cfg = json.load(f)
+
+            def strip_unknown(obj):
+                if isinstance(obj, dict):
+                    obj.pop("quantization_config", None)
+                    for v in obj.values():
+                        strip_unknown(v)
+                elif isinstance(obj, list):
+                    for v in obj:
+                        strip_unknown(v)
+
+            strip_unknown(cfg)
+            with open(config_path, "w") as f:
+                json.dump(cfg, f)
+
+            patched_path = os.path.join(tmpdir, "_patched.keras")
+            with zipfile.ZipFile(patched_path, "w", zipfile.ZIP_DEFLATED) as zf:
+                for root, _, files in os.walk(tmpdir):
+                    for file in files:
+                        full = os.path.join(root, file)
+                        if full == patched_path:
+                            continue
+                        zf.write(full, os.path.relpath(full, tmpdir))
+
+            return load_model(patched_path)
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
 
 try:
-    model = load_model("bitcoin_price_prediction_model.keras")
+    model = _load_model_compat("model_lstm_bitcoin.keras")
     scaler = joblib.load("scaler.pkl")
-    print("[SYSTEM] Model & Scaler loaded successfully.")
-except Exception as e:
-    print(f"[ERROR] Loading model/scaler: {e}")
+    expected_shape = model.input_shape
+    print(f"[SYSTEM] Model & Scaler loaded successfully. input_shape={expected_shape}")
+    if expected_shape[1] != LOOKBACK_WINDOW:
+        print(
+            f"[WARNING] Model expects {expected_shape[1]} timesteps but "
+            f"LOOKBACK_WINDOW={LOOKBACK_WINDOW}. Update LOOKBACK_WINDOW to match."
+        )
+except Exception:
+    print("[ERROR] Loading model/scaler failed:")
+    traceback.print_exc()
     model = None
     scaler = None
 
 exchange = ccxt.kraken({'enableRateLimit': True})
 
-def calculate_metrics_on_whole_history(y_true, y_pred):
-    try:
-        min_len = min(len(y_true), len(y_pred))
-        y_true = y_true[:min_len]
-        y_pred = y_pred[:min_len]
-
-        rmse = np.sqrt(mean_squared_error(y_true, y_pred))
-        mae = mean_absolute_error(y_true, y_pred)
-
-        return float(rmse), float(mae)
-    except Exception as e:
-        print(f"Metric Error: {e}")
-        return 0, 0
+def _predict(x):
+    return model(x, training=False).numpy()
 
 @app.get("/api/market-data")
 async def get_market_data(timeframe: str = "1h"):
     try:
-        future_steps = 30
+        delta_seconds = TIMEFRAME_DELTA.get(timeframe, 3600)
 
-        if timeframe == "1m":   future_steps = 60
-        elif timeframe == "5m": future_steps = 48
-        elif timeframe == "15m":future_steps = 96
-        elif timeframe == "1h": future_steps = 168
-        elif timeframe == "4h": future_steps = 180
-        elif timeframe == "1d": future_steps = 90
-        data_limit = 720
-        delta_seconds = 3600
-        
-        if timeframe == "1m": delta_seconds = 60
-        elif timeframe == "5m": delta_seconds = 300
-        elif timeframe == "15m": delta_seconds = 900
-        elif timeframe == "1h": delta_seconds = 3600
-        elif timeframe == "4h": delta_seconds = 14400
-        elif timeframe == "1d": delta_seconds = 86400
+        ohlcv = exchange.fetch_ohlcv('BTC/USD', timeframe, limit=DATA_LIMIT)
+        if not ohlcv:
+            raise Exception("No data from Kraken")
 
-        symbol = 'BTC/USD'
-        ohlcv = exchange.fetch_ohlcv(symbol, timeframe, limit=data_limit)
+        ohlcv = np.array(ohlcv, dtype=float)
+        times = (ohlcv[:, 0] / 1000).astype(np.int64)
+        closes = ohlcv[:, 4]
 
-        if not ohlcv: raise Exception("No data from Kraken")
+        history_data = [
+            {"time": int(t), "open": float(o), "high": float(h), "low": float(l), "close": float(c)}
+            for t, o, h, l, c in zip(times, ohlcv[:, 1], ohlcv[:, 2], ohlcv[:, 3], closes)
+        ]
 
-        df = pd.DataFrame(ohlcv, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
-
-        history_data = []
-        for _, row in df.iterrows():
-            history_data.append({
-                "time": int(row['timestamp'] / 1000),
-                "open": float(row['open']),
-                "high": float(row['high']),
-                "low": float(row['low']),
-                "close": float(row['close']),
-            })
-
-        forecast_data = [] 
+        prediction_data = []
         rmse, mae = 0, 0
+        naive_rmse, naive_mae = 0, 0
 
-        if model and scaler:
-            close_prices = df['close'].values.reshape(-1, 1)
-            scaled_close = scaler.transform(close_prices)
+        if model is None or scaler is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Model/scaler not loaded — check backend startup logs for the load error.",
+            )
 
-            batch_inputs = []
-            batch_timestamps = []
-            y_true_for_metrics = []
+        scaled = scaler.transform(closes.reshape(-1, 1)).ravel()
+        print(f"[DEBUG] candles fetched={len(closes)} LOOKBACK_WINDOW={LOOKBACK_WINDOW}")
 
-            start_idx = LOOKBACK_WINDOW
+        # Backtest hanya pada candle yang sudah tutup (buang candle terakhir yang
+        # masih berjalan) supaya metrik stabil, tidak berubah tiap polling.
+        if len(scaled) > LOOKBACK_WINDOW + 1:
+            windows = np.lib.stride_tricks.sliding_window_view(scaled[:-2], LOOKBACK_WINDOW)
+            print(f"[DEBUG] backtest windows shape={windows.shape} -> model input {windows.reshape(-1, LOOKBACK_WINDOW, 1).shape}")
+            y_pred = scaler.inverse_transform(_predict(windows.reshape(-1, LOOKBACK_WINDOW, 1))).ravel()
+            y_true = closes[LOOKBACK_WINDOW:-1]
+            rmse = float(np.sqrt(mean_squared_error(y_true, y_pred)))
+            mae = float(mean_absolute_error(y_true, y_pred))
 
-            for i in range(start_idx, len(scaled_close)):
-                input_seq = scaled_close[i-LOOKBACK_WINDOW:i]
-                batch_inputs.append(input_seq)
+            # Baseline naif: prediksi(t+1) = harga(t). Pembanding kelayakan model:
+            # kalau error model tidak lebih kecil dari ini, model hanya meniru lag.
+            y_naive = closes[LOOKBACK_WINDOW - 1:-2]
+            naive_rmse = float(np.sqrt(mean_squared_error(y_true, y_naive)))
+            naive_mae = float(mean_absolute_error(y_true, y_naive))
 
-                batch_timestamps.append(history_data[i]['time'])
-                y_true_for_metrics.append(history_data[i]['close'])
+            # Garis prediksi model di sepanjang history (one-step-ahead) untuk overlay chart.
+            pred_times = times[LOOKBACK_WINDOW:-1]
+            prediction_data = [{"time": int(t), "value": float(v)} for t, v in zip(pred_times, y_pred)]
 
-            if len(batch_inputs) > 0:
-                batch_inputs_np = np.array(batch_inputs)
-
-                batch_preds_scaled = model.predict(batch_inputs_np, verbose=0)
-                batch_preds = scaler.inverse_transform(batch_preds_scaled).flatten()
-
-                for i in range(len(batch_preds)):
-                    forecast_data.append({
-                        "time": batch_timestamps[i],
-                        "value": float(batch_preds[i])
-                    })
-
-                rmse, mae = calculate_metrics_on_whole_history(y_true_for_metrics, batch_preds)
-
-            last_window = scaled_close[-LOOKBACK_WINDOW:]
-            curr_input = last_window.reshape(1, LOOKBACK_WINDOW, 1)
-            last_time = history_data[-1]['time']
-
-            for i in range(future_steps):
-                next_pred_scaled = model.predict(curr_input, verbose=0)
-                next_pred = scaler.inverse_transform(next_pred_scaled)[0][0]
-                next_time = last_time + ((i + 1) * delta_seconds)
-
-                forecast_data.append({
-                    "time": next_time,
-                    "value": float(next_pred)
-                })
-
-                curr_input = np.append(curr_input[:, 1:, :], [[next_pred_scaled[0]]], axis=1)
+        # Prediksi 1 candle ke depan (t+1), disambung di ujung garis.
+        curr_input = scaled[-LOOKBACK_WINDOW:].reshape(1, LOOKBACK_WINDOW, 1)
+        print(f"[DEBUG] next-candle input shape={curr_input.shape}")
+        next_price = float(scaler.inverse_transform(_predict(curr_input))[0][0])
+        prediction_data.append({"time": history_data[-1]['time'] + delta_seconds, "value": next_price})
 
         return {
             "history": history_data,
-            "forecast": forecast_data,
+            "prediction": prediction_data,
             "metrics": {
-                "price": float(history_data[-1]['close']),
+                "price": float(closes[-1]),
                 "rmse": round(rmse, 2),
                 "mae": round(mae, 2),
-                "algorithm": "LSTM Network"
-            }
+                "naive_rmse": round(naive_rmse, 2),
+                "naive_mae": round(naive_mae, 2),
+                "algorithm": "LSTM Network",
+            },
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
-        print(f"Error: {e}")
+        print(f"[ERROR] /api/market-data failed: {e}")
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
 if __name__ == "__main__":

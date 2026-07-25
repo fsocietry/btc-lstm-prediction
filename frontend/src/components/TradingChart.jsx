@@ -61,8 +61,7 @@ export const TradingChart = ({ data, forecast }) => {
       lineStyle: 1,
       lineType: 0,
 
-      pointMarkersVisible: true,
-      pointMarkersRadius: 4,
+      pointMarkersVisible: false,
       crosshairMarkerVisible: true,
       crosshairMarkerRadius: 6,
       crosshairMarkerBorderColor: "#ffffff",
